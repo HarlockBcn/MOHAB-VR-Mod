@@ -3,11 +3,15 @@
 --
 -- The levels are bounded by invisible player blockers (actors like "PlayerCollision91" or hidden cubes) sized for a
 -- player who cannot jump, so they are often low enough to jump over. The guard makes them infinitely tall: while
--- the player is in the air or standing above the floor they last walked on, every horizontal move is swept with a
--- hidden capsule that has the player's exact collision and reaches from that floor up to the player's head. Only
--- invisible blockers count: anything visible the capsule touches (the table under the player, a rock, a wall) is
--- ignored from then on, because the player's own movement collision already handles it. If an invisible blocker
--- is in the way, the player stays where they were (keeping the height) and loses the horizontal speed.
+-- the player is in the air after a jump, every horizontal move is swept with a hidden capsule that has the
+-- player's exact collision and reaches from the floor they last walked on up to their head (jumping again from a
+-- table still counts from the floor under it). Only invisible blockers count: anything visible the capsule touches
+-- (the table under the player, a rock, a wall) is ignored from then on, because the player's own movement
+-- collision already handles it. If an invisible blocker is in the way, the player stays where they were (keeping
+-- the height) and loses the horizontal speed.
+-- Standing on something is not swept (the player's own capsule collides from the feet up; a blocker down at the
+-- old floor, like the one under some stairs next to a kerb, is beneath them). A higher spot becomes the new floor
+-- when it can be walked to (navmesh, see walkable()) or the player walks up or away from where they landed.
 --
 -- "Invisible blocker" = an actor whose primitive components are all invisible (props with a hidden collision box
 -- but a visible mesh are climbable) and that does not block the Visibility channel (invisible collision standing in
@@ -202,6 +206,61 @@ local function sweepForBlocker(pawn, a, b)
     return nil
 end
 
+-- ---------------------------------------------------------------------------------------------
+-- Floors reachable on foot. Landing on something higher than a step is either a prop (table, crate: keep guarding
+-- from the floor below) or a real upper floor the player could also have walked to (a kerb, a ledge next to some
+-- stairs). The level's invisible blockers down at the old floor must not count on the latter, so ask the
+-- navigation mesh (the AI's map of walkable ground) for a full path from the take-off spot: if there is one, the
+-- new spot is a real floor. Props are separate navmesh islands or have none, so they get no path.
+-- ---------------------------------------------------------------------------------------------
+local NAV_INTERVAL = 0.5     -- s between two path queries while standing up on something
+local NAV_END_XY = 60        -- cm: the path must end this close to the player (horizontally)
+local WALK_AWAY = 400        -- cm walked away from the landing spot (still up there) that make it a floor
+local navSys = nil
+
+-- Diagnostic: is the point on the navmesh (within 50 / 50 / 150 cm)?
+local function onNavmesh(pawn, p)
+    local out = {}
+    local ok, r = U.call(navSys, "K2_ProjectPointToNavigation", pawn, p, out, nil, nil, vec(50, 50, 150))
+    if not ok then return "?" end
+    if not r then return "no" end
+    local z = nil
+    pcall(function() z = out.ProjectedLocation and out.ProjectedLocation.Z end)
+    return z and string.format("yes (%.0f cm off)", p.Z - z) or "yes"
+end
+
+-- Returns true / false, or nil and a reason when the navmesh cannot tell.
+local function walkable(pawn, from, to, step)
+    if not U.valid(navSys) then navSys = StaticFindObject("/Script/NavigationSystem.Default__NavigationSystemV1") end
+    if not U.valid(navSys) then return nil, "no navigation system" end
+    local ok, path = U.call(navSys, "FindPathToLocationSynchronously", pawn, from, to, nil, nil)
+    if not ok then return nil, "query failed: " .. tostring(path) end
+    if not U.valid(path) then return nil, "no navmesh here" end
+    local okP, partial = U.call(path, "IsPartial")
+    local last, n = nil, 0
+    local okR, errR = pcall(function()
+        local pts = path.PathPoints
+        n = #pts
+        if n > 0 then
+            local p = pts[n]     -- FVector struct: read its fields directly (asking it for .get throws)
+            last = vec(p.X, p.Y, p.Z)
+        end
+    end)
+    if not okR then return nil, "could not read the path: " .. tostring(errR) end
+    if n < 2 or not last then
+        local okL, len = U.call(path, "GetPathLength")
+        return false, string.format("no path: %d points, length %s, partial %s, take-off on navmesh %s, here %s", n,
+            okL and string.format("%.0f", len or -1) or "?", tostring(partial), onNavmesh(pawn, from), onNavmesh(pawn, to))
+    end
+    if okP and partial then return false, string.format("partial path (%d points)", n) end
+    local dx, dy = last.X - to.X, last.Y - to.Y
+    local dxy = math.sqrt(dx * dx + dy * dy)
+    if dxy > NAV_END_XY or math.abs(last.Z - to.Z) > step + 30 then
+        return false, string.format("path ends %.0f cm away, %.0f cm lower", dxy, to.Z - last.Z)
+    end
+    return true, string.format("path of %d points", n)
+end
+
 local function teleportXY(pawn, x, y, z)
     U.call(pawn, "K2_SetActorLocation", vec(x, y, z), false, {}, true)
     local cmc = U.get(pawn, "CharacterMovement")
@@ -222,7 +281,8 @@ function M.start(pawn)
     local loc = location(pawn)
     local r, hh = capsuleDims(pawn)
     if not loc or not r or not ensureHelper(pawn) then return end
-    st = { px = loc.X, py = loc.Y, base = loc.Z - hh, lastBlocker = nil, t0 = os.clock() }
+    st = { px = loc.X, py = loc.Y, base = loc.Z - hh, lastBlocker = nil, t0 = os.clock(),
+           origin = vec(loc.X, loc.Y, loc.Z - hh), navT = nil, navWhy = nil }
     U.dlog("jump guard: on (floor %.0f)", st.base)
 end
 
@@ -240,9 +300,44 @@ function M.update(pawn, falling)
     -- things they jumped onto.
     if not falling and feet <= st.base + step then st.base = feet end
     if not falling and feet < st.base then st.base = feet end
+    -- Standing higher than a step: it becomes the new floor if it can be walked to from where the jump started
+    -- (navmesh, checked at once and then every NAV_INTERVAL s), or once the player has walked up from where they
+    -- landed (stairs, a ramp: not a table top) or walked far from it.
+    local high = not falling and feet > st.base + step
+    if high then
+        local t = os.clock()
+        if not st.land then st.land = vec(cur.X, cur.Y, feet) end
+        local lx, ly = cur.X - st.land.X, cur.Y - st.land.Y
+        local reason = nil
+        if feet >= st.land.Z + step then
+            reason = string.format("walked %.0f cm up from where they landed", feet - st.land.Z)
+        elseif lx * lx + ly * ly >= WALK_AWAY * WALK_AWAY then
+            reason = string.format("walked %.0f cm away from where they landed", WALK_AWAY)
+        elseif not st.navT or t - st.navT >= NAV_INTERVAL then
+            st.navT = t
+            local res, why = walkable(pawn, st.origin, vec(cur.X, cur.Y, feet), step)
+            if res then
+                reason = "reachable on foot: " .. why
+            elseif why ~= st.navWhy then
+                st.navWhy = why
+                U.dlog("jump guard: standing %.0f cm up, navmesh says not reachable on foot (%s)", feet - st.base,
+                    tostring(why))
+            end
+        end
+        if reason then
+            U.dlog("jump guard: new floor %.0f cm above the old one (%s)", feet - st.base, reason)
+            st.base = feet
+        end
+    else
+        st.navT, st.land = nil, nil
+    end
 
     local dx, dy = cur.X - st.px, cur.Y - st.py
-    if dx * dx + dy * dy > 0.25 then
+    if not falling then
+        -- On the ground (on a table, a kerb...): the player's own capsule already collides with everything from the
+        -- feet up, and invisible blockers down at the old floor are under them. Only the airborne part is guarded.
+        st.px, st.py = cur.X, cur.Y
+    elseif dx * dx + dy * dy > 0.25 then
         -- Capsule from just above that floor up to the player's head.
         local bottom = math.min(st.base, feet) + 2
         local top = cur.Z + hh
