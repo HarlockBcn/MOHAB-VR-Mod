@@ -106,7 +106,7 @@ local advancedTabs = {
 -- Basic view: the main options (what is on and how you play), grouped in four categories. The items are the ones of
 -- the advanced view, so ranges and texts are shared. Keep in sync with ModConfig.BasicLayout (launcher).
 local basicLayout = {
-    { name = "Movement", keys = { "sprint_mode", "crouch_stick", "slide_enabled", "jump_enabled", "fall_damage_custom" } },
+    { name = "Movement", keys = { "sprint_mode", "sprint_speed_multiplier", "crouch_stick", "slide_enabled", "jump_enabled", "fall_damage_custom" } },
     { name = "Weapons", keys = { "cocking", "grenade_physics" } },
     { name = "Inventory", keys = { "auto_holster", "grenade_row", "grab_aim", "syringe_require_trigger", "haptics_holster_zone" } },
     { name = "Other", keys = { "haptics_intensity", "skip_cutscenes" } },

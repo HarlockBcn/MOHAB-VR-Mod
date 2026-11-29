@@ -108,7 +108,7 @@ internal sealed class ModConfig
     /// </summary>
     public static readonly (string Section, string[] Keys)[] BasicLayout =
     {
-        ("Movement", new[] { "sprint_mode", "crouch_stick", "slide_enabled", "jump_enabled", "fall_damage_custom" }),
+        ("Movement", new[] { "sprint_mode", "sprint_speed_multiplier", "crouch_stick", "slide_enabled", "jump_enabled", "fall_damage_custom" }),
         ("Weapons", new[] { "cocking", "grenade_physics" }),
         ("Inventory", new[] { "auto_holster", "grenade_row", "grab_aim", "syringe_require_trigger", "haptics_holster_zone" }),
         ("Other", new[] { "haptics_intensity", "skip_cutscenes" }),
