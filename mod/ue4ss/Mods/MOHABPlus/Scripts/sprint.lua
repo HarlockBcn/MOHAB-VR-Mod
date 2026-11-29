@@ -110,7 +110,7 @@ end
 
 -- Progressive start of the stick-click and "always" sprints: 0 (walking speed) -> 1 (full sprint) over RAMP_TIME, with
 -- a soft start and end. Back to 0 whenever the sprint ends.
-local RAMP_TIME = 1.5
+local RAMP_TIME = 0.5
 local ramp = 0
 local rampSpeed = nil     -- speed of the stick-click sprint last frame (the arm swing takes over from it)
 local function resetRamp() ramp, rampSpeed = 0, nil end
