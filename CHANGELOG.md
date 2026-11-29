@@ -2,6 +2,15 @@
 
 All notable changes to MOHAB Plus. Versions follow MAJOR.MINOR.PATCH.
 
+## v1.4.1 - 2026-11-29
+
+### Changes
+- **Faster sprint start**: the stick-click and "Always sprint" modes now reach full speed in 0.5 s (was 1.5 s), so running feels much more responsive.
+- **Sprint speed in the basic view**: the sprint speed setting is now in the basic view of the launcher and the in-game menu, right below the sprint mode.
+
+### Fixes
+- After jumping onto a kerb, the jump guard no longer stops you from climbing stairs.
+
 ## v1.4.0 - 2026-11-28
 
 **Important when updating:** this version resets every setting to its new defaults the first time you start it, so you start with the values the mod is now tuned for. If you had changed anything, set it again in the launcher or the in-game menu. Reinstalling v1.4.0 later keeps your settings.
